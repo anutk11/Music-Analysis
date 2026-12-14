@@ -2,14 +2,16 @@
 השוואה בין הקלטות:
 - harmony: דמיון הפרופיל ההרמוני (כמו בנגן): האם אותו סוג סולם/מקאם, בלי תלות בטוניקה.
 
-(דמיון לחני בכרומה+DTW נבדק ונפסל: בתי אותו ניגון קיבלו 0.85 ויצירות שונות 0.84. לזיהוי "אותו לחן"
- צריך השוואה של קו המלודיה עצמו, ולכייל אותה על זוגות אמיתיים של גרסאות.)
+(גרסה קודמת - דמיון כרומה+DTW - נפסלה: בתי אותו ניגון קיבלו 0.85 ויצירות שונות 0.84.
+ הוחלפה בהשוואת קו המלודיה של הקול המוביל, melody.py.)
+- melody: "האם זה אותו לחן" מקו המלודיה של הקול המוביל (ראו melody.py). לא אמין כשאחת ההקלטות רב-קולית.
 - same_recording: כמעט זהות מלאה בלי מתיחת זמן - כנראה אותה הקלטה (קובץ כפול, או וידאו של אותו שמע).
 """
 import numpy as np
 import librosa
 
 from .kauto_port import SAMPLE_RATE, harmony_sim
+from .melody import melody_match
 
 HOP = 4000  # 0.25 שניות
 
@@ -42,7 +44,9 @@ def compare_all(results: list[dict], audio: list[np.ndarray]) -> list[dict]:
             hp_i, hp_j = results[i].get('harmony_profile'), results[j].get('harmony_profile')
             h = harmony_sim(np.array(hp_i), np.array(hp_j)) if hp_i and hp_j else None
             same = same_recording(chromas[i], chromas[j])
-            out.append({'a': results[i]['label'], 'b': results[j]['label'],
+            mel = melody_match(np.array(results[i]['melody_contour']), np.array(results[j]['melody_contour']))
+            mel['reliable'] = 'רב-קולי' not in (results[i]['texture']['texture'], results[j]['texture']['texture'])
+            out.append({'a': results[i]['label'], 'b': results[j]['label'], 'melody': mel,
                         'harmony': round(h, 2) if h is not None else None,
                         'same_recording': same >= 0.97, 'same_score': round(same, 3)})
     return out

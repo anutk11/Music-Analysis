@@ -105,6 +105,22 @@ def write_html(results, comps, path, title='השוואת הקלטות'):
 <td>{_v(r['microtonal_share'])}</td>
 <td>{live_cell}</td></tr>""")
 
+    voice_rows = []
+    for r in results:
+        v = r['voice']; b = v['brightness']; pc = v['pitch_correction']
+        rel = '' if v['voice_reliable'] else '<div class="warn">רב-קולי: מדדי הקול לא אמינים</div>'
+        rt = v['reverb_s']
+        rt_cell = '—' if rt is None else ('0.8 שנ׳ ומעלה' if rt >= 0.8 else f'{rt} שנ׳')
+        pc_cell = '—' if pc['flat_share'] is None else (
+            ('<b>חשד</b>' if pc['suspect'] else 'לא') + f'<div class="sub">שטוחים {int(pc["flat_share"] * 100)}%' +
+            (f' · מעברים מיידיים {int(pc["snap_share"] * 100)}%' if pc['snap_share'] is not None else '') + '</div>')
+        words = ' · '.join(E(w) for w in v['words']) or '<span class="muted">—</span>'
+        voice_rows.append(f'''<tr><td><b>{E(r['label'])}</b>{rel}</td>
+<td>{_v(v['hnr_db'], ' דציבל')}</td><td>{_v(v['roughness'])}</td>
+<td>{b['centroid_hz']} הרץ<div class="sub">שיפוע {L(b['slope_db_oct'])} לאוקטבה</div></td>
+<td>{_v(v['attack_ms'], ' מ״ש')}</td><td>{rt_cell}</td><td>{pc_cell}</td><td>{_v(v['crest_db'], ' דציבל')}</td>
+<td>{words}</td></tr>''')
+
     mode_rows = []
     for r in results:
         cands = ' · '.join(f'{E(m["mode"])} על <b>{E(m["tonic"])}</b> <span class="sub">({m["score"]})</span>' for m in r['modes'])
@@ -114,7 +130,13 @@ def write_html(results, comps, path, title='השוואת הקלטות'):
     comp_rows = []
     for c in comps:
         dup = '<span class="dup">כנראה אותה הקלטה</span>' if c['same_recording'] else ''
-        comp_rows.append(f'<tr><td>{E(c["a"])}</td><td>{E(c["b"])}</td><td>{_v(c["harmony"])}</td><td>{c["same_score"]} {dup}</td></tr>')
+        m = c['melody']
+        mel = E(m['verdict'])
+        if m.get('found') is not None:
+            mel += f'<div class="sub">{int(m["found"] * 100)}% מהמשפטים נמצאו · מרחק {m["cost"]} סנט</div>'
+        if not m.get('reliable', True):
+            mel += '<div class="warn">רב-קולי: לא אמין</div>'
+        comp_rows.append(f'<tr><td>{E(c["a"])}</td><td>{E(c["b"])}</td><td>{mel}</td><td>{_v(c["harmony"])}</td><td>{c["same_score"]} {dup}</td></tr>')
 
     doc = f"""<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8"><title>{E(title)}</title><style>{CSS}</style></head><body>
 <h1>{E(title)}</h1><p class="lead">{len(results)} הקלטות. כל המספרים מחושבים אוטומטית מהשמע; העמודות הבעייתיות מסומנות. זה כלי עזר להאזנה, לא תחליף לה.</p>
@@ -123,13 +145,17 @@ def write_html(results, comps, path, title='השוואת הקלטות'):
 <table><tr><th>הקלטה</th><th>כיוון (לה)</th><th>צליל פותח</th><th>טמפו (פעמות לדקה)</th><th>ויברטו (קול מוביל)</th><th>מרקם</th><th>טווח דינמי</th><th>רבעי טונים</th><th>חי / אולפן</th></tr>
 {''.join(rows)}</table>
 
+<h2>קול והפקה</h2>
+<div class="note">לפי המודל של ויקטוריה מלאווי (איכות הקול) ומושגי ההפקה. ה"מילים" הן הצעות ממאגר המילים, לבדיקה באוזן. במרקם רב-קולי (מקהלה, ליווי צפוף) הפעימות בין הקולות נמדדות כרעש וכחספוס, ולכן שם לא מוצעות מילים על איכות הקול.</div>
+<table><tr><th>הקלטה</th><th>הרמוניות מול רעש</th><th>חספוס</th><th>בהירות</th><th>התקפה</th><th>הדהוד</th><th>תיקון גובה ממוחשב</th><th>שיא מול ממוצע</th><th>מילים מוצעות</th></tr>{''.join(voice_rows)}</table>
+
 <h2>סולם / שטייגר / מקאם</h2>
 <div class="note">מועמדים בלבד, לבדיקה באוזן. התבניות לא מבחינות בין סולמות עם אותם צלילים אלא לפי ההדגשות והצליל המסיים, ומקאם מוגדר גם בתנועה המלודית, לא רק בצלילים. הפס מראה את המועמד המוביל בכל חלון של 30 שניות (מעבר עם העכבר לפרטים).</div>
 <table><tr><th>הקלטה</th><th>שלושה מועמדים מובילים (טוניקה, ציון)</th><th style="width:34%">לאורך ההקלטה</th></tr>{''.join(mode_rows)}</table>
 <div class="legend" style="margin-top:6px">{legend}</div>
 
 <h2>השוואה בין ההקלטות</h2>
-<table><tr><th>הקלטה א</th><th>הקלטה ב</th><th>דמיון הרמוני (-1 עד 1)</th><th>זהות הקלטה (1 = זהה)</th></tr>{''.join(comp_rows) or '<tr><td colspan=4 class="muted">צריך לפחות שתי הקלטות</td></tr>'}</table>
+<table><tr><th>הקלטה א</th><th>הקלטה ב</th><th>אותו לחן?</th><th>דמיון הרמוני (-1 עד 1)</th><th>זהות הקלטה (1 = זהה)</th></tr>{''.join(comp_rows) or '<tr><td colspan=5 class="muted">צריך לפחות שתי הקלטות</td></tr>'}</table>
 
 <h2>מה כל מדד אומר, ועד כמה לסמוך עליו</h2>
 <dl>
@@ -141,6 +167,14 @@ def write_html(results, comps, path, title='השוואת הקלטות'):
 <dt>טווח דינמי</dt><dd>ההפרש בין קטעים שקטים לחזקים. מושפע מאוד מהמיקס והמאסטרינג, לא רק מהמבצעים.</dd>
 <dt>רבעי טונים</dt><dd>חלק הצלילים המוחזקים שרחוקים מרשת חצאי הטונים. בבדיקה: הקלטות מערביות כ-0.15-0.19, הדגמת מקאם צבא 0.30. גבוה = סביר שיש רבעי טונים (או אינטונציה חופשית).</dd>
 <dt>חי / אולפן</dt><dd>לפי רעש קהל ומחיאות כפיים בהתחלה ובסוף ורצפת רעש (אותו מנגנון כמו בנגן Kauto). מזהה הופעה רק כשהקהל נשמע.</dd>
+<dt>הרמוניות מול רעש</dt><dd>כמה "אוויר" ורעש יש בקול בין ההרמוניות. נמוך (מתחת ל-6 דציבל בערך) = אוורירי, נשיפתי או שחוק; גבוה (12 ומעלה) = צלול.</dd>
+<dt>חספוס</dt><dd>תנודות מהירות בעוצמת הקול (20-150 פעמים בשנייה), כמו בצרידות או בחיכוך. גבוה (0.45 ומעלה) = מחוספס/צרוד.</dd>
+<dt>בהירות</dt><dd>מרכז הכובד של התדרים, ושיפוע התדרים הגבוהים. נמוך = חם/כהה, גבוה = בהיר/מתכתי.</dd>
+<dt>התקפה</dt><dd>כמה זמן לוקח לצליל להגיע לשיא. קצר = כניסה חדה, ארוך = כניסה רכה.</dd>
+<dt>הדהוד</dt><dd>זמן דעיכה משוער, מהעצירות של הצלילים. מתחת ל-0.45 שנייה = יבש, 0.8 ומעלה = רטוב (חלל גדול או אפקט). מעל 0.8 המדידה לא מדויקת ולכן מוצג "0.8 ומעלה".</dd>
+<dt>תיקון גובה ממוחשב</dt><dd>חשד כשרוב הצלילים המוחזקים "שטוחים" מדי (סטייה של כמה סנטים בלבד) וגם המעברים ביניהם מיידיים. בשירה טבעית הצלילים "חיים" והמעברים גולשים.</dd>
+<dt>שיא מול ממוצע</dt><dd>ההפרש בין רגעי השיא לעוצמה הממוצעת. נמוך (מתחת ל-10 דציבל) = הקלטה דחוסה מאוד.</dd>
+<dt>אותו לחן?</dt><dd>משווה את קו המלודיה של הקול המוביל: כל משפט של 8 שניות בהקלטה אחת מחפשים בכל מקום בשנייה, בלי תלות בסולם, באוקטבה ובטמפו, ומשפט "נמצא" כשההתאמה הטובה שלו קרובה בממוצע עד 28 סנט וטובה יותר מאשר מול אותה הקלטה עם המלודיה הפוכה. "מרחק" = הסטייה הממוצעת של ההתאמה (באותו לחן בערך 20, בלחנים שונים 40 ומעלה). בבדיקה על שירת סולו: עותקים מעובדים (סולם, טמפו והדהוד אחרים) ואותו קטע מול ההקלטה המלאה - 71%-100%; יצירות שונות - 0%-6%; שני קטעים שונים מאותו שיעור על מקאם צבא - 12%. 50% ומעלה = "כנראה אותו לחן", 20%-50% = "קטעים משותפים". לא אמין בהקלטות רב-קוליות.</dd>
 <dt>דמיון הרמוני</dt><dd>עד כמה פרופילי הצלילים דומים, בלי תלות בטוניקה: מראה סוג סולם דומה, לא אותו לחן.</dd>
 <dt>זהות הקלטה</dt><dd>מעל 0.97 = כמעט בוודאות אותו שמע (קובץ כפול, או וידאו של אותה הקלטה). לא מזהה ביצועים שונים של אותו לחן.</dd>
 </dl></body></html>"""
@@ -161,6 +195,10 @@ CSV_COLS = [
     ('מרקם', lambda r: r['texture']['texture']), ('שכבות גובה', lambda r: r['texture']['pitch_layers']),
     ('הקשה', lambda r: r['texture']['perc_share']), ('טווח דינמי (dB)', lambda r: r['texture']['dyn_range_db']),
     ('רבעי טונים', lambda r: r['microtonal_share']), ('הסתברות חי', lambda r: r['live']['prob']),
+    ('הרמוניות מול רעש (דציבל)', lambda r: r['voice']['hnr_db']), ('חספוס', lambda r: r['voice']['roughness']),
+    ('בהירות (הרץ)', lambda r: r['voice']['brightness']['centroid_hz']), ('התקפה (מ"ש)', lambda r: r['voice']['attack_ms']),
+    ('הדהוד (שניות)', lambda r: r['voice']['reverb_s']), ('חשד לתיקון גובה', lambda r: r['voice']['pitch_correction']['suspect']),
+    ('שיא מול ממוצע (דציבל)', lambda r: r['voice']['crest_db']), ('מילים מוצעות', lambda r: ' / '.join(r['voice']['words'])),
     ('מועמד 1', lambda r: f"{r['modes'][0]['mode']} ({r['modes'][0]['tonic']})" if r['modes'] else ''),
     ('מועמד 2', lambda r: f"{r['modes'][1]['mode']} ({r['modes'][1]['tonic']})" if len(r['modes']) > 1 else ''),
     ('מועמד 3', lambda r: f"{r['modes'][2]['mode']} ({r['modes'][2]['tonic']})" if len(r['modes']) > 2 else ''),

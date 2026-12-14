@@ -5,6 +5,8 @@ import numpy as np
 
 from . import measures as M
 from .kauto_port import SAMPLE_RATE, patch_starts, frame_count, harmony_profile, harmony_frames, normalize_profile
+from .voice import voice_production
+from .melody import contour
 from .modes import score_table, top_candidates, hint_from_bin, apply_microtonal_prior
 
 # משקל הפרופיל המלודי (מהקול המוביל) מול הפרופיל הספקטרלי, לפי המרקם
@@ -85,9 +87,11 @@ def analyze_file(path: str, label: str | None = None) -> dict:
         'vibrato': M.vibrato(lp),
         'texture': tex,
         'live': M.live(y),
+        'voice': voice_production(y, lp, voice_reliable=tex['texture'] != 'רב-קולי'),
         'modes': top_candidates(best[0]) if best else [],
         'mode_timeline': _mode_timeline(y, lp, tex, best[1], mshare) if best else [],
         'harmony_profile': prof440.tolist() if prof440 is not None else None,
+        'melody_contour': [round(float(x), 1) for x in contour(lp)],
     }
     res['seconds'] = round(time.time() - t0, 1)
     return res
