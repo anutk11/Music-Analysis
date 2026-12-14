@@ -1,0 +1,180 @@
+"""דוח השוואה: HTML בעברית (קובץ יחיד) + CSV לאקסל + JSON מלא"""
+import csv
+import html
+import json
+
+E = html.escape
+
+
+def L(x):
+    """מספר/ביטוי בכיוון שמאל-לימין בתוך טקסט עברי (שלא יתהפך)"""
+    return f'<bdi dir="ltr">{E(str(x))}</bdi>'
+
+
+def _note(n):
+    """'סול4 −12' -> שם התו + סטייה בסנטים, בכיוון נכון"""
+    if not n:
+        return '—'
+    name, cents = n.rsplit(' ', 1)
+    return f'{E(name)} {L(cents)}'
+
+
+def _v(x, suffix='', none='—'):
+    return none if x is None else f'{x}{suffix}'
+
+
+def _tempo_cell(t):
+    if t['bpm'] is None:
+        return f'<span class="muted">לא נמדד (פעמה לא ברורה, {t["clarity"]})</span>'
+    lo, hi = sorted([t['p10'], t['p90']])
+    low = ' <span class="warn">ביטחון נמוך</span>' if t['confidence'] == 'נמוך' else ''
+    return f'{t["bpm"]}<div class="sub">טווח {L(f"{lo:g}–{hi:g}")}</div>{low}'
+
+
+def _spark(curve, w=140, h=34):
+    pts = [(i, v) for i, v in enumerate(curve) if v]
+    if len(pts) < 2:
+        return ''
+    vs = [v for _, v in pts]; lo, hi = min(vs), max(vs)
+    span = (hi - lo) or 1
+    n = max(1, len(curve) - 1)
+    path = ' '.join(f'{(i / n) * (w - 4) + 2:.1f},{h - 3 - (v - lo) / span * (h - 6):.1f}' for i, v in pts)
+    return f'<svg width="{w}" height="{h}" class="spark"><polyline points="{path}"/></svg>'
+
+
+MODE_COLORS = {}
+PALETTE = ['#2a6f97', '#c9733a', '#5a8f3d', '#8e5aa8', '#b8434f', '#3d8f8a', '#8a7a2e', '#4a5b9c', '#a05a7a',
+           '#6b6b6b', '#2e7d5b', '#9c6b30']
+
+
+def _mode_color(m):
+    if m not in MODE_COLORS:
+        MODE_COLORS[m] = PALETTE[len(MODE_COLORS) % len(PALETTE)]
+    return MODE_COLORS[m]
+
+
+def _timeline(tl, dur):
+    if not tl:
+        return '<span class="muted">—</span>'
+    cells = []
+    for k, x in enumerate(tl):
+        end = tl[k + 1]['t'] if k + 1 < len(tl) else dur
+        width = max(1.0, (end - x['t']) / dur * 100)
+        tip = f'{x["t"]}ש׳: {x["mode"]} על {x["tonic"]} ({x["score"]}). שני: {x["second"]}'
+        cells.append(f'<span class="seg" style="width:{width:.1f}%;background:{_mode_color(x["mode"])}" title="{E(tip)}"></span>')
+    return '<div class="tl">' + ''.join(cells) + '</div>'
+
+
+CSS = """
+body{font-family:'Segoe UI',Arial,sans-serif;direction:rtl;margin:24px auto;max-width:1200px;color:#222;line-height:1.5;padding:0 16px}
+h1{font-size:22px;margin:0 0 4px} h2{font-size:17px;margin:28px 0 8px;border-bottom:2px solid #e3e3e3;padding-bottom:4px}
+.lead{color:#555;margin:0 0 16px}
+table{border-collapse:collapse;width:100%;font-size:14px} th,td{border:1px solid #e0e0e0;padding:6px 8px;text-align:right;vertical-align:top}
+th{background:#f5f5f2;font-weight:600} tr:nth-child(even) td{background:#fbfbfa}
+.sub{color:#666;font-size:12px} .muted{color:#999} .warn{color:#a15c00;font-size:12px}
+.spark polyline{fill:none;stroke:#2a6f97;stroke-width:1.6}
+.tl{display:flex;height:16px;width:100%;min-width:220px;border-radius:3px;overflow:hidden;direction:ltr}
+.seg{display:block;height:100%;border-left:1px solid #fff}
+.legend span{display:inline-block;margin:0 0 4px 12px;font-size:13px} .legend i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-left:4px;vertical-align:-1px}
+.note{background:#f7f7f4;border-right:3px solid #c9b98a;padding:10px 14px;font-size:14px;margin:10px 0}
+.dup{color:#b8434f;font-weight:600}
+dl dt{font-weight:600;margin-top:10px} dl dd{margin:2px 0 0;color:#444;font-size:14px}
+"""
+
+
+def write_html(results, comps, path, title='השוואת הקלטות'):
+    rows = []
+    for r in results:
+        tun, vib, tex, lv = r['tuning'], r['vibrato'], r['texture'], r['live']
+        op = _note(r['opening']['note'] if r['opening'] else None)
+        fn = _note(r['final']['note'] if r['final'] else None)
+        vib_cell = '—' if vib['share'] is None else (
+            f'{int(vib["share"] * 100)}% מהצלילים' + (f'<div class="sub">{vib["rate_hz"]} הרץ, עומק {vib["extent_cents"]} סנט</div>' if vib['rate_hz'] else ''))
+        if not vib['reliable']:
+            vib_cell += ' <span class="warn">מעט נתונים</span>'
+        live_cell = _v(lv['prob'])
+        if lv['prob'] is not None:
+            live_cell = ('כנראה חי' if lv['prob'] >= 0.5 else 'כנראה אולפן') + f'<div class="sub">{lv["prob"]}</div>'
+        rows.append(f"""<tr><td><b>{E(r['label'])}</b><div class="sub">{E(r['file'])} · {int(r['duration_sec'] // 60)}:{int(r['duration_sec'] % 60):02d}</div></td>
+<td>{tun['a_hz']} הרץ<div class="sub">או {tun['a_hz_alt']} · {L(f"{tun['cents_from_440']:+g}")} סנט</div></td>
+<td>{op}<div class="sub">סיום: {fn}</div></td>
+<td>{_tempo_cell(r['tempo'])}{_spark(r['tempo']['curve']) if r['tempo']['bpm'] else ''}</td>
+<td>{vib_cell}</td>
+<td>{E(tex['texture'])}<div class="sub">{tex['pitch_layers']} שכבות · הקשה {int(tex['perc_share'] * 100)}%</div></td>
+<td>{tex['dyn_range_db']} דציבל</td>
+<td>{_v(r['microtonal_share'])}</td>
+<td>{live_cell}</td></tr>""")
+
+    mode_rows = []
+    for r in results:
+        cands = ' · '.join(f'{E(m["mode"])} על <b>{E(m["tonic"])}</b> <span class="sub">({m["score"]})</span>' for m in r['modes'])
+        mode_rows.append(f'<tr><td><b>{E(r["label"])}</b></td><td>{cands}</td><td>{_timeline(r["mode_timeline"], r["duration_sec"])}</td></tr>')
+    legend = ''.join(f'<span><i style="background:{c}"></i>{E(m)}</span>' for m, c in MODE_COLORS.items())
+
+    comp_rows = []
+    for c in comps:
+        dup = '<span class="dup">כנראה אותה הקלטה</span>' if c['same_recording'] else ''
+        comp_rows.append(f'<tr><td>{E(c["a"])}</td><td>{E(c["b"])}</td><td>{_v(c["harmony"])}</td><td>{c["same_score"]} {dup}</td></tr>')
+
+    doc = f"""<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8"><title>{E(title)}</title><style>{CSS}</style></head><body>
+<h1>{E(title)}</h1><p class="lead">{len(results)} הקלטות. כל המספרים מחושבים אוטומטית מהשמע; העמודות הבעייתיות מסומנות. זה כלי עזר להאזנה, לא תחליף לה.</p>
+
+<h2>מדדי ביצוע</h2>
+<table><tr><th>הקלטה</th><th>כיוון (לה)</th><th>צליל פותח</th><th>טמפו (פעמות לדקה)</th><th>ויברטו (קול מוביל)</th><th>מרקם</th><th>טווח דינמי</th><th>רבעי טונים</th><th>חי / אולפן</th></tr>
+{''.join(rows)}</table>
+
+<h2>סולם / שטייגר / מקאם</h2>
+<div class="note">מועמדים בלבד, לבדיקה באוזן. התבניות לא מבחינות בין סולמות עם אותם צלילים אלא לפי ההדגשות והצליל המסיים, ומקאם מוגדר גם בתנועה המלודית, לא רק בצלילים. הפס מראה את המועמד המוביל בכל חלון של 30 שניות (מעבר עם העכבר לפרטים).</div>
+<table><tr><th>הקלטה</th><th>שלושה מועמדים מובילים (טוניקה, ציון)</th><th style="width:34%">לאורך ההקלטה</th></tr>{''.join(mode_rows)}</table>
+<div class="legend" style="margin-top:6px">{legend}</div>
+
+<h2>השוואה בין ההקלטות</h2>
+<table><tr><th>הקלטה א</th><th>הקלטה ב</th><th>דמיון הרמוני (-1 עד 1)</th><th>זהות הקלטה (1 = זהה)</th></tr>{''.join(comp_rows) or '<tr><td colspan=4 class="muted">צריך לפחות שתי הקלטות</td></tr>'}</table>
+
+<h2>מה כל מדד אומר, ועד כמה לסמוך עליו</h2>
+<dl>
+<dt>כיוון (לה)</dt><dd>הגובה שאליו מכוונת ההקלטה, ביחס ללה=440. מההקלטה לבד אי אפשר להבחין בין כיוון מסוים לכיוון נמוך ממנו בחצי טון שלם (למשל 440 מול 415, הנפוץ במוזיקה עתיקה), לכן מוצגות שתי האפשרויות. ההכרעה לפי התווים: אם ידוע באיזה צליל היצירה כתובה, הצליל הפותח מכריע.</dd>
+<dt>צליל פותח / סיום</dt><dd>הצליל היציב הראשון והאחרון של הקול המוביל (0.3 שניות לפחות), עם סטייה בסנטים. בהשוואה בין ביצועים של אותה יצירה - מראה טרנספוזיציה וכיוון.</dd>
+<dt>טמפו</dt><dd>מחושב מהמחזוריות של ההתקפות בשמע, בחלונות של 20 שניות. בשירה חופשית או במקהלה בלי כלי הקשה הפעמה לא ברורה ואז לא מוצג מספר. טעות של פי 2 (חצי/כפול) אפשרית, כמו בהקשה ידנית. הקו הקטן מראה שינויי טמפו לאורך ההקלטה.</dd>
+<dt>ויברטו</dt><dd>בכמה מהצלילים המוחזקים יש ויברטו, מהירותו והעומק. נמדד על הקול הבולט בלבד; במקהלה זה פחות מדויק.</dd>
+<dt>מרקם</dt><dd>כמה גבהים נשמעים יחד בממוצע: חד-קולי (סולו או יוניסון), בינוני, רב-קולי (קולות במקהלה, ליווי אקורדי). "הקשה" = חלק האנרגיה של צלילים הקשתיים (תופים, מחיאות).</dd>
+<dt>טווח דינמי</dt><dd>ההפרש בין קטעים שקטים לחזקים. מושפע מאוד מהמיקס והמאסטרינג, לא רק מהמבצעים.</dd>
+<dt>רבעי טונים</dt><dd>חלק הצלילים המוחזקים שרחוקים מרשת חצאי הטונים. בבדיקה: הקלטות מערביות כ-0.15-0.19, הדגמת מקאם צבא 0.30. גבוה = סביר שיש רבעי טונים (או אינטונציה חופשית).</dd>
+<dt>חי / אולפן</dt><dd>לפי רעש קהל ומחיאות כפיים בהתחלה ובסוף ורצפת רעש (אותו מנגנון כמו בנגן Kauto). מזהה הופעה רק כשהקהל נשמע.</dd>
+<dt>דמיון הרמוני</dt><dd>עד כמה פרופילי הצלילים דומים, בלי תלות בטוניקה: מראה סוג סולם דומה, לא אותו לחן.</dd>
+<dt>זהות הקלטה</dt><dd>מעל 0.97 = כמעט בוודאות אותו שמע (קובץ כפול, או וידאו של אותה הקלטה). לא מזהה ביצועים שונים של אותו לחן.</dd>
+</dl></body></html>"""
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(doc)
+
+
+CSV_COLS = [
+    ('הקלטה', lambda r: r['label']), ('קובץ', lambda r: r['file']), ('אורך (שניות)', lambda r: r['duration_sec']),
+    ('לה (הרץ)', lambda r: r['tuning']['a_hz']), ('לה חלופי (הרץ)', lambda r: r['tuning']['a_hz_alt']),
+    ('סטייה מ-440 (סנט)', lambda r: r['tuning']['cents_from_440']),
+    ('צליל פותח', lambda r: r['opening']['note'] if r['opening'] else ''),
+    ('צליל סיום', lambda r: r['final']['note'] if r['final'] else ''),
+    ('טמפו', lambda r: r['tempo']['bpm']), ('טמפו מ', lambda r: r['tempo']['p10']), ('טמפו עד', lambda r: r['tempo']['p90']),
+    ('בהירות פעמה', lambda r: r['tempo']['clarity']),
+    ('ויברטו - חלק', lambda r: r['vibrato']['share']), ('ויברטו - הרץ', lambda r: r['vibrato']['rate_hz']),
+    ('ויברטו - סנט', lambda r: r['vibrato']['extent_cents']),
+    ('מרקם', lambda r: r['texture']['texture']), ('שכבות גובה', lambda r: r['texture']['pitch_layers']),
+    ('הקשה', lambda r: r['texture']['perc_share']), ('טווח דינמי (dB)', lambda r: r['texture']['dyn_range_db']),
+    ('רבעי טונים', lambda r: r['microtonal_share']), ('הסתברות חי', lambda r: r['live']['prob']),
+    ('מועמד 1', lambda r: f"{r['modes'][0]['mode']} ({r['modes'][0]['tonic']})" if r['modes'] else ''),
+    ('מועמד 2', lambda r: f"{r['modes'][1]['mode']} ({r['modes'][1]['tonic']})" if len(r['modes']) > 1 else ''),
+    ('מועמד 3', lambda r: f"{r['modes'][2]['mode']} ({r['modes'][2]['tonic']})" if len(r['modes']) > 2 else ''),
+]
+
+
+def write_csv(results, path):
+    with open(path, 'w', encoding='utf-8-sig', newline='') as f:  # utf-8-sig: אקסל פותח עברית נכון
+        w = csv.writer(f)
+        w.writerow([c for c, _ in CSV_COLS])
+        for r in results:
+            w.writerow([fn(r) for _, fn in CSV_COLS])
+
+
+def write_json(results, comps, path):
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump({'recordings': results, 'comparisons': comps}, f, ensure_ascii=False, indent=1)
