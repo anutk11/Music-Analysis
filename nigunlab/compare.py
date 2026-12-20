@@ -45,7 +45,9 @@ def compare_all(results: list[dict], audio: list[np.ndarray]) -> list[dict]:
             h = harmony_sim(np.array(hp_i), np.array(hp_j)) if hp_i and hp_j else None
             same = same_recording(chromas[i], chromas[j])
             mel = melody_match(np.array(results[i]['melody_contour']), np.array(results[j]['melody_contour']))
-            mel['reliable'] = 'רב-קולי' not in (results[i]['texture']['texture'], results[j]['texture']['texture'])
+            # אמין אם לכל אחת מההקלטות יש ערוץ שירה נקי (vdjstems), או שהיא לא רב-קולית
+            ok = lambda r: r.get('stems') or r['texture']['texture'] != 'רב-קולי'
+            mel['reliable'] = bool(ok(results[i]) and ok(results[j]))
             out.append({'a': results[i]['label'], 'b': results[j]['label'], 'melody': mel,
                         'harmony': round(h, 2) if h is not None else None,
                         'same_recording': same >= 0.97, 'same_score': round(same, 3)})

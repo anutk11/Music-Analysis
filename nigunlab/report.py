@@ -44,7 +44,12 @@ def _tempo_from_sections(r):
     bpms = sorted(x['bpm'] for x in metered)
     rng = f'{bpms[0]:.0f}' if bpms[-1] - bpms[0] < 4 else f'{bpms[0]:.0f}–{bpms[-1]:.0f}'
     note = f'<div class="sub">{int(round(100 * free_t / dur))}% מהזמן חופשי</div>' if free_t > 0 else ''
-    return f'{L(rng)}{note}'
+    meters = {}
+    for x in metered:
+        if x.get('grid'):
+            meters[x['grid']['meter']] = meters.get(x['grid']['meter'], 0) + x['end'] - x['start']
+    m = f'<div class="sub">משקל {L(str(max(meters, key=meters.get)) + "/4")} (ברוב החלקים)</div>' if meters else ''
+    return f'{L(rng)}{note}{m}'
 
 
 def _spark(curve, w=140, h=34):
@@ -75,9 +80,23 @@ def _section_row(x):
     return (f'<tr><td><b style="color:{_label_color(x["label"])}">{E(x["label"])}</b></td>'
             f'<td>{L(_mmss(x["start"]) + "–" + _mmss(x["end"]))}</td>'
             f'<td>{beat}<div class="sub">בהירות פעמה {x["clarity"]}</div></td>'
-            f'<td>{E(x["mode"] or "—")}</td>'
+            f'<td>{E(x["mode"] or "—")}' + (f'<div class="sub">הקרוב: {E(x["mode_base"])}</div>' if x.get('mode_base') else '') + '</td>'
+            f'<td>{_meter_cell(x)}</td>'
             f'<td>{E(x["texture"])}<div class="sub">הקשה {int(x["perc_share"] * 100)}%</div></td>'
             f'<td>{L(format(x["level_db"], "+.1f"))}</td><td>{vib}</td></tr>')
+
+
+def _meter_cell(x):
+    g = x.get('grid')
+    if x['free'] or not g:
+        return '—'
+    weak = ' <span class="warn">לא ודאי</span>' if g['confidence'] < 0.3 else ''
+    fd = f'<div class="sub">ראש תיבה ראשון {L(_mmss_ms(g["first_downbeat"]))}</div>' if g.get('first_downbeat') is not None else ''
+    return f'{L(str(g["meter"]) + "/4")}{weak}{fd}'
+
+
+def _mmss_ms(t):
+    return f'{int(t // 60)}:{t % 60:04.1f}'
 
 
 def _mmss(t):
@@ -102,7 +121,7 @@ def _timeline(tl, dur):
     for k, x in enumerate(tl):
         end = tl[k + 1]['t'] if k + 1 < len(tl) else dur
         width = max(1.0, (end - x['t']) / dur * 100)
-        tip = f'{x["t"]}ש׳: {x["mode"]} על {x["tonic"]} ({x["score"]}). שני: {x["second"]}'
+        tip = f'{x["t"]}ש׳: {x.get("label") or x["mode"]}' + (f' (הקרוב: {x["second"]})' if x.get('second') else '')
         cells.append(f'<span class="seg" style="width:{width:.1f}%;background:{_mode_color(x["mode"])}" title="{E(tip)}"></span>')
     return '<div class="tl">' + ''.join(cells) + '</div>'
 
@@ -120,6 +139,7 @@ th{background:#f5f5f2;font-weight:600} tr:nth-child(even) td{background:#fbfbfa}
 .legend span{display:inline-block;margin:0 0 4px 12px;font-size:13px} .legend i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-left:4px;vertical-align:-1px}
 .note{background:#f7f7f4;border-right:3px solid #c9b98a;padding:10px 14px;font-size:14px;margin:10px 0}
 .dup{color:#b8434f;font-weight:600}
+.stems{background:#e6f0e6;color:#2e6b2e;border-radius:3px;padding:0 5px;font-size:11px;font-weight:600}
 h3{font-size:15px;margin:18px 0 6px}
 .struct{display:flex;height:26px;width:100%;border-radius:4px;overflow:hidden;margin-bottom:6px}
 .sec{display:flex;align-items:center;justify-content:center;color:#fff;font-weight:600;font-size:13px;border-left:2px solid #fff;overflow:hidden}
@@ -142,7 +162,8 @@ def write_html(results, comps, path, title='השוואת הקלטות'):
         live_cell = _v(lv['prob'])
         if lv['prob'] is not None:
             live_cell = ('כנראה חי' if lv['prob'] >= 0.5 else 'כנראה אולפן') + f'<div class="sub">{lv["prob"]}</div>'
-        rows.append(f"""<tr><td><b>{E(r['label'])}</b><div class="sub">{E(r['file'])} · {int(r['duration_sec'] // 60)}:{int(r['duration_sec'] % 60):02d}</div></td>
+        badge = ' <span class="stems">ערוצים מופרדים</span>' if r.get('stems') else ''
+        rows.append(f"""<tr><td><b>{E(r['label'])}</b>{badge}<div class="sub">{E(r['file'])} · {int(r['duration_sec'] // 60)}:{int(r['duration_sec'] % 60):02d}</div></td>
 <td>{tun['a_hz']} הרץ<div class="sub">או {tun['a_hz_alt']} · {L(f"{tun['cents_from_440']:+g}")} סנט</div></td>
 <td>{op}<div class="sub">סיום: {fn}</div></td>
 <td>{_tempo_from_sections(r)}</td>
@@ -179,12 +200,16 @@ def write_html(results, comps, path, title='השוואת הקלטות'):
             f'title="{_mmss(x["start"])}–{_mmss(x["end"])}">{E(x["label"])}</span>' for x in secs)
         sec_rows = ''.join(_section_row(x) for x in secs)
         struct_blocks.append(f'''<h3>{E(r['label'])}</h3><div class="struct">{bar}</div>
-<table class="secs"><tr><th>חלק</th><th>זמן</th><th>פעמה (לדקה)</th><th>סולם / מקאם (מועמד)</th><th>מרקם</th><th>עוצמה יחסית (דציבל)</th><th>ויברטו</th></tr>{sec_rows}</table>''')
+<table class="secs"><tr><th>חלק</th><th>זמן</th><th>פעמה (לדקה)</th><th>סולם (מועמד)</th><th>משקל</th><th>מרקם</th><th>עוצמה יחסית (דציבל)</th><th>ויברטו</th></tr>{sec_rows}</table>''')
 
     mode_rows = []
     for r in results:
-        cands = ' · '.join(f'{E(m["mode"])} על <b>{E(m["tonic"])}</b> <span class="sub">({m["score"]})</span>' for m in r['modes'])
-        mode_rows.append(f'<tr><td><b>{E(r["label"])}</b></td><td>{cands}</td><td>{_timeline(r["mode_timeline"], r["duration_sec"])}</td></tr>')
+        d = r.get('mode') or {}
+        world = E(r.get('world', '')) + (' <span class="sub">(הצעה של הכלי)</span>' if r.get('world_suggested') else '')
+        main = f'<b>{E(d.get("label") or "—")}</b>'
+        if d.get('base_label'):
+            main += f'<div class="sub">סטייה ממז׳ור/מינור; הקרוב: {E(d["base_label"])}</div>'
+        mode_rows.append(f'<tr><td><b>{E(r["label"])}</b></td><td>{world}</td><td>{main}</td><td>{_timeline(r["mode_timeline"], r["duration_sec"])}</td></tr>')
     legend = ''.join(f'<span><i style="background:{c}"></i>{E(m)}</span>' for m, c in MODE_COLORS.items())
 
     comp_rows = []
@@ -214,8 +239,8 @@ def write_html(results, comps, path, title='השוואת הקלטות'):
 <table><tr><th>הקלטה</th><th>הרמוניות מול רעש</th><th>חספוס</th><th>בהירות</th><th>התקפה</th><th>הדהוד</th><th>תיקון גובה ממוחשב</th><th>שיא מול ממוצע</th><th>מילים מוצעות</th></tr>{''.join(voice_rows)}</table>
 
 <h2>סולם / שטייגר / מקאם</h2>
-<div class="note">מועמדים בלבד, לבדיקה באוזן. התבניות לא מבחינות בין סולמות עם אותם צלילים אלא לפי ההדגשות והצליל המסיים, ומקאם מוגדר גם בתנועה המלודית, לא רק בצלילים. הפס מראה את המועמד המוביל בכל חלון של 30 שניות (מעבר עם העכבר לפרטים).</div>
-<table><tr><th>הקלטה</th><th>שלושה מועמדים מובילים (טוניקה, ציון)</th><th style="width:34%">לאורך ההקלטה</th></tr>{''.join(mode_rows)}</table>
+<div class="note">לכל שיר המערכת שלו: בעולם <b>החסידי</b> מחפשים שטייגר (אהבה רבה, מי שברך, ה׳ מלך; מגן אבות = מינור), בעולם <b>המזרחי</b> מקאם, ובעולם <b>המערבי</b> אופנים. את העולם קובעים בהפעלה (<bdi dir="ltr"><code>--world</code></bdi>); אם לא נקבע, הכלי מציע לפי רבעי הטונים ומסמן "הצעה". <b>קודם כול מז׳ור או מינור</b>; שטייגר או מקאם מוצג רק כשהוא מתאים בבירור יותר. אלה הצעות לבדיקה באוזן: התבניות לא מבחינות בין סולמות עם אותם צלילים אלא לפי ההדגשות והצליל המסיים. הפס מראה את התוצאה בכל חלון של 30 שניות (מעבר עם העכבר לפרטים).</div>
+<table><tr><th>הקלטה</th><th>עולם</th><th>סולם (מז׳ור/מינור קודם)</th><th style="width:34%">לאורך ההקלטה</th></tr>{''.join(mode_rows)}</table>
 <div class="legend" style="margin-top:6px">{legend}</div>
 
 <h2>השוואה בין ההקלטות</h2>
@@ -239,6 +264,9 @@ def write_html(results, comps, path, title='השוואת הקלטות'):
 <dt>תיקון גובה ממוחשב</dt><dd>חשד כשרוב הצלילים המוחזקים "שטוחים" מדי (סטייה של כמה סנטים בלבד) וגם המעברים ביניהם מיידיים. בשירה טבעית הצלילים "חיים" והמעברים גולשים.</dd>
 <dt>שיא מול ממוצע</dt><dd>ההפרש בין רגעי השיא לעוצמה הממוצעת. נמוך (מתחת ל-10 דציבל) = הקלטה דחוסה מאוד.</dd>
 <dt>אותו לחן?</dt><dd>משווה את קו המלודיה של הקול המוביל: כל משפט של 8 שניות בהקלטה אחת מחפשים בכל מקום בשנייה, בלי תלות בסולם, באוקטבה ובטמפו, ומשפט "נמצא" כשההתאמה הטובה שלו קרובה בממוצע עד 28 סנט וטובה יותר מאשר מול אותה הקלטה עם המלודיה הפוכה. "מרחק" = הסטייה הממוצעת של ההתאמה (באותו לחן בערך 20, בלחנים שונים 40 ומעלה). בבדיקה על שירת סולו: עותקים מעובדים (סולם, טמפו והדהוד אחרים) ואותו קטע מול ההקלטה המלאה - 71%-100%; יצירות שונות - 0%-6%; שני קטעים שונים מאותו שיעור על מקאם צבא - 12%. 50% ומעלה = "כנראה אותו לחן", 20%-50% = "קטעים משותפים". לא אמין בהקלטות רב-קוליות.</dd>
+<dt>עולם, ומז׳ור/מינור קודם</dt><dd>מערבי / חסידי / מזרחי. קובע אילו תבניות מחפשים מעבר למז׳ור ומינור: אופנים, שטייגרים או מקאמים. בכל חלק מוצג קודם מז׳ור או מינור, ושטייגר/מקאם רק כשהוא מתאים בבירור יותר (ואז מוצג גם המז׳ור/מינור הקרוב). בבדיקה על מוזיקה מערבית (רוסי) כל החלונות נשארו מז׳ור/מינור.</dd>
+<dt>משקל וראש תיבה</dt><dd>בכל חלק עם פעמה: רשת פעמות בטמפו של החלק, ואז בודקים לאיזה משקל (3 או 4) ואיפה בתיבה התוף החזק והחלפת צליל הבס נופלים. עם קובץ ערוצים מ-VirtualDJ - מתוף הבס ומערוץ הבס; בלי - מהתדרים הנמוכים של ההקלטה, ופחות מדויק. "לא ודאי" = ההבדל בין האפשרות הטובה לבאה אחריה קטן.</dd>
+<dt>ערוצים מופרדים</dt><dd>כשמכניסים קובץ <bdi dir="ltr"><code>.vdjstems</code></bdi> של VirtualDJ (שירה, היי-האט, בס, כלים, תוף בס): קו המלודיה, הוויברטו, מדדי הקול ו"אותו לחן" מחושבים מערוץ השירה הנקי, ולכן אמינים גם במיקס רב-קולי; הפעמות וראש התיבה - מתוף הבס ומהבס.</dd>
 <dt>דמיון הרמוני</dt><dd>עד כמה פרופילי הצלילים דומים, בלי תלות בטוניקה: מראה סוג סולם דומה, לא אותו לחן.</dd>
 <dt>זהות הקלטה</dt><dd>מעל 0.97 = כמעט בוודאות אותו שמע (קובץ כפול, או וידאו של אותה הקלטה). לא מזהה ביצועים שונים של אותו לחן.</dd>
 </dl></body></html>"""
@@ -263,9 +291,10 @@ CSV_COLS = [
     ('בהירות (הרץ)', lambda r: r['voice']['brightness']['centroid_hz']), ('התקפה (מ"ש)', lambda r: r['voice']['attack_ms']),
     ('הדהוד (שניות)', lambda r: r['voice']['reverb_s']), ('חשד לתיקון גובה', lambda r: r['voice']['pitch_correction']['suspect']),
     ('שיא מול ממוצע (דציבל)', lambda r: r['voice']['crest_db']), ('מילים מוצעות', lambda r: ' / '.join(r['voice']['words'])),
-    ('מועמד 1', lambda r: f"{r['modes'][0]['mode']} ({r['modes'][0]['tonic']})" if r['modes'] else ''),
-    ('מועמד 2', lambda r: f"{r['modes'][1]['mode']} ({r['modes'][1]['tonic']})" if len(r['modes']) > 1 else ''),
-    ('מועמד 3', lambda r: f"{r['modes'][2]['mode']} ({r['modes'][2]['tonic']})" if len(r['modes']) > 2 else ''),
+    ('עולם', lambda r: r.get('world', '') + (' (הצעה)' if r.get('world_suggested') else '')),
+    ('סולם', lambda r: (r.get('mode') or {}).get('label') or ''),
+    ('מז\'ור/מינור הקרוב (כשיש סטייה)', lambda r: (r.get('mode') or {}).get('base_label') or ''),
+    ('ערוצים מופרדים', lambda r: 'כן' if r.get('stems') else ''),
 ]
 
 
@@ -286,10 +315,13 @@ def write_sections_csv(results, path):
     """טבלת חלקים לאקסל: שורה לכל חלק בכל הקלטה"""
     with open(path, 'w', encoding='utf-8-sig', newline='') as f:
         w = csv.writer(f)
-        w.writerow(['הקלטה', 'חלק', 'מ', 'עד', 'חופשי', 'פעמות לדקה', 'בהירות פעמה', 'סולם/מקאם (מועמד)',
-                    'מרקם', 'הקשה', 'עוצמה יחסית (דציבל)', 'ויברטו'])
+        w.writerow(['הקלטה', 'חלק', 'מ', 'עד', 'חופשי', 'פעמות לדקה', 'בהירות פעמה', 'סולם (מועמד)',
+                    'מז\'ור/מינור הקרוב', 'משקל', 'ראש תיבה ראשון', 'ודאות משקל', 'מרקם', 'הקשה',
+                    'עוצמה יחסית (דציבל)', 'ויברטו'])
         for r in results:
             for x in r.get('sections') or []:
                 w.writerow([r['label'], x['label'], _mmss(x['start']), _mmss(x['end']), 'כן' if x['free'] else '',
-                            x['bpm'] or '', x['clarity'], x['mode'] or '', x['texture'], x['perc_share'],
+                            x['bpm'] or '', x['clarity'], x['mode'] or '', x.get('mode_base') or '',
+                            (x.get('grid') or {}).get('meter', ''), (x.get('grid') or {}).get('first_downbeat', ''),
+                            (x.get('grid') or {}).get('confidence', ''), x['texture'], x['perc_share'],
                             x['level_db'], '' if x['vibrato_share'] is None else x['vibrato_share']])
