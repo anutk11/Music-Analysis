@@ -31,6 +31,22 @@ def _tempo_cell(t):
     return f'{t["bpm"]}<div class="sub">טווח {L(f"{lo:g}–{hi:g}")}</div>{low}'
 
 
+def _tempo_from_sections(r):
+    """הטמפו בעמודה הכללית: לפי החלקים עם פעמה, ולא ציון אחד לכל השיר (חלק חופשי לא "מבטל" את הפעמה בשאר)"""
+    secs = r.get('sections') or []
+    if not secs:
+        return _tempo_cell(r['tempo'])
+    dur = secs[-1]['end'] - secs[0]['start']
+    metered = [x for x in secs if not x['free'] and x['bpm']]
+    free_t = sum(x['end'] - x['start'] for x in secs if x['free'])
+    if not metered:
+        return '<span class="muted">חופשי לכל אורכו</span>'
+    bpms = sorted(x['bpm'] for x in metered)
+    rng = f'{bpms[0]:.0f}' if bpms[-1] - bpms[0] < 4 else f'{bpms[0]:.0f}–{bpms[-1]:.0f}'
+    note = f'<div class="sub">{int(round(100 * free_t / dur))}% מהזמן חופשי</div>' if free_t > 0 else ''
+    return f'{L(rng)}{note}'
+
+
 def _spark(curve, w=140, h=34):
     pts = [(i, v) for i, v in enumerate(curve) if v]
     if len(pts) < 2:
@@ -40,6 +56,32 @@ def _spark(curve, w=140, h=34):
     n = max(1, len(curve) - 1)
     path = ' '.join(f'{(i / n) * (w - 4) + 2:.1f},{h - 3 - (v - lo) / span * (h - 6):.1f}' for i, v in pts)
     return f'<svg width="{w}" height="{h}" class="spark"><polyline points="{path}"/></svg>'
+
+
+LABEL_PALETTE = ['#2a6f97', '#c9733a', '#5a8f3d', '#8e5aa8', '#b8434f', '#3d8f8a', '#8a7a2e', '#4a5b9c', '#a05a7a', '#6b6b6b']
+
+
+def _label_color(lab):
+    from .structure import LETTERS
+    return LABEL_PALETTE[LETTERS.index(lab) % len(LABEL_PALETTE)] if lab in LETTERS else '#888'
+
+
+def _section_row(x):
+    if x['free']:
+        beat = '<b>חופשי</b>'
+    else:
+        beat = f"{x['bpm']:.0f}" if x['bpm'] else '—'
+    vib = '—' if x['vibrato_share'] is None else f"{int(x['vibrato_share'] * 100)}%"
+    return (f'<tr><td><b style="color:{_label_color(x["label"])}">{E(x["label"])}</b></td>'
+            f'<td>{L(_mmss(x["start"]) + "–" + _mmss(x["end"]))}</td>'
+            f'<td>{beat}<div class="sub">בהירות פעמה {x["clarity"]}</div></td>'
+            f'<td>{E(x["mode"] or "—")}</td>'
+            f'<td>{E(x["texture"])}<div class="sub">הקשה {int(x["perc_share"] * 100)}%</div></td>'
+            f'<td>{L(format(x["level_db"], "+.1f"))}</td><td>{vib}</td></tr>')
+
+
+def _mmss(t):
+    return f'{int(t // 60)}:{int(t % 60):02d}'
 
 
 MODE_COLORS = {}
@@ -78,6 +120,11 @@ th{background:#f5f5f2;font-weight:600} tr:nth-child(even) td{background:#fbfbfa}
 .legend span{display:inline-block;margin:0 0 4px 12px;font-size:13px} .legend i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-left:4px;vertical-align:-1px}
 .note{background:#f7f7f4;border-right:3px solid #c9b98a;padding:10px 14px;font-size:14px;margin:10px 0}
 .dup{color:#b8434f;font-weight:600}
+h3{font-size:15px;margin:18px 0 6px}
+.struct{display:flex;height:26px;width:100%;border-radius:4px;overflow:hidden;margin-bottom:6px}
+.sec{display:flex;align-items:center;justify-content:center;color:#fff;font-weight:600;font-size:13px;border-left:2px solid #fff;overflow:hidden}
+.sec.free{background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.45) 0 5px,transparent 5px 10px)}
+table.secs td,table.secs th{padding:4px 8px;font-size:13px}
 dl dt{font-weight:600;margin-top:10px} dl dd{margin:2px 0 0;color:#444;font-size:14px}
 """
 
@@ -98,7 +145,7 @@ def write_html(results, comps, path, title='השוואת הקלטות'):
         rows.append(f"""<tr><td><b>{E(r['label'])}</b><div class="sub">{E(r['file'])} · {int(r['duration_sec'] // 60)}:{int(r['duration_sec'] % 60):02d}</div></td>
 <td>{tun['a_hz']} הרץ<div class="sub">או {tun['a_hz_alt']} · {L(f"{tun['cents_from_440']:+g}")} סנט</div></td>
 <td>{op}<div class="sub">סיום: {fn}</div></td>
-<td>{_tempo_cell(r['tempo'])}{_spark(r['tempo']['curve']) if r['tempo']['bpm'] else ''}</td>
+<td>{_tempo_from_sections(r)}</td>
 <td>{vib_cell}</td>
 <td>{E(tex['texture'])}<div class="sub">{tex['pitch_layers']} שכבות · הקשה {int(tex['perc_share'] * 100)}%</div></td>
 <td>{tex['dyn_range_db']} דציבל</td>
@@ -120,6 +167,19 @@ def write_html(results, comps, path, title='השוואת הקלטות'):
 <td>{b['centroid_hz']} הרץ<div class="sub">שיפוע {L(b['slope_db_oct'])} לאוקטבה</div></td>
 <td>{_v(v['attack_ms'], ' מ״ש')}</td><td>{rt_cell}</td><td>{pc_cell}</td><td>{_v(v['crest_db'], ' דציבל')}</td>
 <td>{words}</td></tr>''')
+
+    struct_blocks = []
+    for r in results:
+        secs = r.get('sections') or []
+        if not secs:
+            continue
+        dur = secs[-1]['end']
+        bar = ''.join(
+            f'<span class="sec{" free" if x["free"] else ""}" style="width:{(x["end"] - x["start"]) / dur * 100:.2f}%;background-color:{_label_color(x["label"])}" '
+            f'title="{_mmss(x["start"])}–{_mmss(x["end"])}">{E(x["label"])}</span>' for x in secs)
+        sec_rows = ''.join(_section_row(x) for x in secs)
+        struct_blocks.append(f'''<h3>{E(r['label'])}</h3><div class="struct">{bar}</div>
+<table class="secs"><tr><th>חלק</th><th>זמן</th><th>פעמה (לדקה)</th><th>סולם / מקאם (מועמד)</th><th>מרקם</th><th>עוצמה יחסית (דציבל)</th><th>ויברטו</th></tr>{sec_rows}</table>''')
 
     mode_rows = []
     for r in results:
@@ -144,6 +204,10 @@ def write_html(results, comps, path, title='השוואת הקלטות'):
 <h2>מדדי ביצוע</h2>
 <table><tr><th>הקלטה</th><th>כיוון (לה)</th><th>צליל פותח</th><th>טמפו (פעמות לדקה)</th><th>ויברטו (קול מוביל)</th><th>מרקם</th><th>טווח דינמי</th><th>רבעי טונים</th><th>חי / אולפן</th></tr>
 {''.join(rows)}</table>
+
+<h2>מבנה וחלקים</h2>
+<div class="note">הכלי מחלק כל הקלטה לחלקים לפי שינויים בצליל ובהרמוניה, ולפי מעבר בין פעמה חופשית לפעמה קבועה. <b>אותה אות = אותו חומר מוזיקלי</b> (חלק שחוזר); חלק <b>מקווקו</b> = בלי פעמה קבועה (גם אם זה אותו לחן, למשל פתיחה חופשית של הבית). את השמות - בית, פזמון, מעבר - כדאי לתת לפי האוזן; הכלי מסמן רק מה חוזר. כל הפרמטרים מחושבים בכל חלק בנפרד. "בהירות פעמה" = חציון של מדידות בחלונות של 6 שניות לאורך החלק; מתחת ל-0.3 החלק נחשב חופשי.</div>
+{''.join(struct_blocks)}
 
 <h2>קול והפקה</h2>
 <div class="note">לפי המודל של ויקטוריה מלאווי (איכות הקול) ומושגי ההפקה. ה"מילים" הן הצעות ממאגר המילים, לבדיקה באוזן. במרקם רב-קולי (מקהלה, ליווי צפוף) הפעימות בין הקולות נמדדות כרעש וכחספוס, ולכן שם לא מוצעות מילים על איכות הקול.</div>
@@ -216,3 +280,16 @@ def write_csv(results, path):
 def write_json(results, comps, path):
     with open(path, 'w', encoding='utf-8') as f:
         json.dump({'recordings': results, 'comparisons': comps}, f, ensure_ascii=False, indent=1)
+
+
+def write_sections_csv(results, path):
+    """טבלת חלקים לאקסל: שורה לכל חלק בכל הקלטה"""
+    with open(path, 'w', encoding='utf-8-sig', newline='') as f:
+        w = csv.writer(f)
+        w.writerow(['הקלטה', 'חלק', 'מ', 'עד', 'חופשי', 'פעמות לדקה', 'בהירות פעמה', 'סולם/מקאם (מועמד)',
+                    'מרקם', 'הקשה', 'עוצמה יחסית (דציבל)', 'ויברטו'])
+        for r in results:
+            for x in r.get('sections') or []:
+                w.writerow([r['label'], x['label'], _mmss(x['start']), _mmss(x['end']), 'כן' if x['free'] else '',
+                            x['bpm'] or '', x['clarity'], x['mode'] or '', x['texture'], x['perc_share'],
+                            x['level_db'], '' if x['vibrato_share'] is None else x['vibrato_share']])

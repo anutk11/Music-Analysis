@@ -5,7 +5,7 @@
     python compare_recordings.py קובץ1 קובץ2 ... [-o תיקיית_פלט] [--title "כותרת"]
     python compare_recordings.py תיקייה/ -o דוח/
 
-פלט: report.html (לפתוח בדפדפן), results.csv (לאקסל), results.json (הכול, לעיבוד נוסף).
+פלט: report.html (לפתוח בדפדפן), results.csv ו-sections.csv (לאקסל), results.json (הכול, לעיבוד נוסף).
 """
 import argparse
 import os
@@ -17,7 +17,7 @@ warnings.filterwarnings('ignore')
 from nigunlab.analyze import analyze_file
 from nigunlab.compare import compare_all
 from nigunlab.measures import decode
-from nigunlab.report import write_html, write_csv, write_json
+from nigunlab.report import write_html, write_csv, write_json, write_sections_csv
 
 AUDIO_EXT = {'.mp3', '.wav', '.m4a', '.mp4', '.flac', '.ogg', '.opus', '.aac', '.wma', '.webm', '.mkv'}
 
@@ -55,6 +55,7 @@ def main():
     comps = compare_all(results, audio) if len(results) > 1 else []
     write_html(results, comps, os.path.join(a.out, 'report.html'), a.title)
     write_csv(results, os.path.join(a.out, 'results.csv'))
+    write_sections_csv(results, os.path.join(a.out, 'sections.csv'))
     write_json(results, comps, os.path.join(a.out, 'results.json'))
     print(f'הדוח נשמר ב-{os.path.abspath(a.out)}')
 

@@ -7,6 +7,8 @@ from . import measures as M
 from .kauto_port import SAMPLE_RATE, patch_starts, frame_count, harmony_profile, harmony_frames, normalize_profile
 from .voice import voice_production
 from .melody import contour
+from . import structure as ST
+import librosa
 from .modes import score_table, top_candidates, hint_from_bin, apply_microtonal_prior
 
 # משקל הפרופיל המלודי (מהקול המוביל) מול הפרופיל הספקטרלי, לפי המרקם
@@ -65,6 +67,38 @@ def _mode_timeline(y, lp, tex, ref, mshare, win_sec=30):
     return out
 
 
+def analyze_sections(y, lp, tun, mshare) -> list[dict]:
+    """חלוקה לחלקים, וכל הפרמטרים בכל חלק בנפרד"""
+    hop = 256
+    fps = SAMPLE_RATE / hop
+    env = librosa.onset.onset_strength(y=y, sr=SAMPLE_RATE, hop_length=hop)
+    bounds, clar = ST.boundaries(y, env, fps)
+    _, chroma, _ = ST._features(y)
+    labels = ST.label_sections(bounds, chroma)
+    free = [ST.section_free(clar, a, b) for a, b in zip(bounds[:-1], bounds[1:])]
+    bounds, labels, free = ST.merge_adjacent(bounds, labels, free)
+    song_db = 20 * np.log10(np.sqrt(np.mean(y ** 2)) + 1e-9)
+    out = []
+    for (a, b), lab, fr in zip(zip(bounds[:-1], bounds[1:]), labels, free):
+        seg = y[int(a * SAMPLE_RATE):int(b * SAMPLE_RATE)]
+        bpm, _ = ST.tempo_with_prior(env[int(a * fps):int(b * fps)], fps)
+        sub = _sub_pitch(lp, int(a / M.HOP_T), int(b / M.HOP_T))
+        tex = M.texture(seg)
+        mt = _mode_table(seg, sub, tex, [tun['a_hz'], tun['ref24_hz']], mshare, patches=10) if len(sub['notes']) >= 4 else None
+        mode = top_candidates(mt[0], 1)[0] if mt else None
+        vib = M.vibrato(sub) if sub['notes'] else None
+        out.append({
+            'start': round(a, 1), 'end': round(b, 1), 'label': lab,
+            'free': bool(fr), 'bpm': round(bpm, 1) if bpm and not fr else None,
+            'clarity': round(float(np.median(clar[int(a * 2):max(int(a * 2) + 1, int(b * 2))])), 2),
+            'mode': f"{mode['mode']} על {mode['tonic']}" if mode else None,
+            'texture': tex['texture'], 'perc_share': tex['perc_share'],
+            'level_db': round(float(20 * np.log10(np.sqrt(np.mean(seg ** 2)) + 1e-9) - song_db), 1),
+            'vibrato_share': vib['share'] if vib else None,
+        })
+    return out
+
+
 def analyze_file(path: str, label: str | None = None) -> dict:
     t0 = time.time()
     y = M.decode(path)
@@ -89,6 +123,7 @@ def analyze_file(path: str, label: str | None = None) -> dict:
         'live': M.live(y),
         'voice': voice_production(y, lp, voice_reliable=tex['texture'] != 'רב-קולי'),
         'modes': top_candidates(best[0]) if best else [],
+        'sections': analyze_sections(y, lp, tun, mshare),
         'mode_timeline': _mode_timeline(y, lp, tex, best[1], mshare) if best else [],
         'harmony_profile': prof440.tolist() if prof440 is not None else None,
         'melody_contour': [round(float(x), 1) for x in contour(lp)],
